@@ -367,3 +367,23 @@ def test_acquisition_time_source_is_file_mtime_on_the_spool_fallback(
     )
     assert payload["run"]["acquisition_time"] is not None
     assert payload["run"]["acquisition_time_source"] == "file_mtime"
+
+
+@pytest.mark.parametrize(("control_type", "expected"), [(ControlType.PCD, 82.5), (ControlType.SSC, None)])
+def test_digest_efficiency_reaches_the_payload_for_a_pcd_run_only(
+    tmp_data_dir: Path, thermo_raw: Path, template_file: Path,
+    control_type: ControlType, expected: float | None,
+) -> None:
+    """An SSC arrives pre-digested, so its miss-cleavage ratio is not the site's."""
+    classification = _make_classification()
+    classification.control_type = control_type
+    extraction = _make_extraction(thermo_raw, template_file)
+    assert extraction.run_metrics is not None
+    extraction.run_metrics.digest_efficiency_pct = 82.5
+
+    path = Spool(agent_id="test-agent", agent_version="0.0.0").enqueue(classification, extraction)
+    payload = json.loads(path.read_text(encoding="utf-8"))
+
+    assert payload["run_metrics"]["digest_efficiency_pct"] == expected
+    # The extraction itself is left alone; only what is reported changes.
+    assert extraction.run_metrics.digest_efficiency_pct == 82.5

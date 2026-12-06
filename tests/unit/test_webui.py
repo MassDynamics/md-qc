@@ -181,6 +181,23 @@ def test_dashboard_status_fragment_shows_version(state_with_instruments: _FakeAp
     assert f"v{__version__}" in response.text
 
 
+def test_dashboard_warns_when_a_watch_folder_cannot_be_reached(
+    state_with_instruments: _FakeAppState,
+) -> None:
+    from types import SimpleNamespace
+
+    watch = state_with_instruments.cfg.instruments[0].watch_path
+    app = _build_app(state_with_instruments)
+    client = _client(app)
+    state_with_instruments.observer = SimpleNamespace(folder_states=lambda: {watch: "ok"})  # type: ignore[attr-defined]
+    assert "can't be reached" not in client.get("/dashboard/status").text
+    state_with_instruments.observer = SimpleNamespace(  # type: ignore[attr-defined]
+        folder_states=lambda: {watch: "unreachable"}
+    )
+    body = client.get("/dashboard/status").text
+    assert "qe-test" in body and "can't be reached" in body and str(watch) in body
+
+
 def test_root_redirects_to_dashboard_when_configured(
     state_with_instruments: _FakeAppState,
 ) -> None:
@@ -1777,3 +1794,109 @@ def test_wizard_final_button_saves_the_token(
 
     assert state.cfg.cloud.api_token == "tok-123"
     assert "dev.massdynamics.com" in state.cfg.cloud.endpoint
+
+
+def test_gold_standards_shows_retention_time_in_seconds(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path, tmp_path: Path
+) -> None:
+    """At 500 SPD the gradient is about two minutes; to two decimals of a
+    minute, peptides seconds apart read the same."""
+    import re
+    import shutil
+    import subprocess
+
+    _seed_ssc0_run()
+    body = _client(_build_app(state_with_instruments)).get(
+        "/gold-standards?instrument=qe-test&spd=200"
+    ).text
+    assert "Median RT (s)" in body
+    assert "RT (s)" in body
+    assert "(min)" not in body and " min'" not in body
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+    scripts = [s for s in re.findall(r"<script>([\s\S]*?)</script>", body) if "rtSec" in s]
+    assert scripts, "the page script defining rtSec was not found"
+    src = tmp_path / "gold_standards.js"
+    src.write_text(scripts[0], encoding="utf-8")
+    checked = subprocess.run([node, "--check", str(src)], capture_output=True, text=True, check=False)
+    assert checked.returncode == 0, checked.stderr
+
+
+def test_settings_keeps_the_subfolder_choice_per_instrument() -> None:
+    from mdqc.webui.settings import _parse_instruments
+
+    form = {
+        "instrument_id_0": "astral", "vendor_0": "thermo", "watch_path_0": r"D:\QC",
+        "file_pattern_0": "*.raw", "template_0": "QC_Method.sky", "include_subfolders_0": "on",
+        "instrument_id_1": "tims", "vendor_1": "bruker", "watch_path_1": r"E:\QC",
+        "file_pattern_1": "*.d", "template_1": "QC_Method.sky",
+    }
+    astral, tims = _parse_instruments(form)
+    assert astral.include_subfolders is True
+    assert tims.include_subfolders is False
+
+
+# ─── Thresholds per SPD in Settings (v1.3) ──────────────────────
+
+
+def test_settings_shows_a_row_per_spd_with_the_global_value_as_a_hint(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path
+) -> None:
+    body = _client(_build_app(state_with_instruments)).get("/settings").text
+    for spd in (200, 300, 500):
+        assert f'name="spd_threshold_{spd}_rt_deviation_pct_max"' in body
+    assert 'placeholder="2.0"' in body
+
+
+def test_settings_saves_only_the_cells_filled_in(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path
+) -> None:
+    response = _client(_build_app(state_with_instruments)).post(
+        "/settings",
+        data=_threshold_form(
+            spd_threshold_500_rt_deviation_pct_max="1.0",
+            spd_threshold_500_peak_area_deviation_pct_warn="",
+            spd_threshold_300_rt_deviation_pct_max="",
+        ),
+    )
+    assert response.status_code == 200
+    cfg = state_with_instruments.cfg
+    assert cfg.qc_thresholds_by_spd == {500: {"rt_deviation_pct_max": 1.0}}
+    assert cfg.thresholds_for(500).rt_deviation_pct_max == 1.0
+    assert cfg.thresholds_for(200).rt_deviation_pct_max == cfg.qc_thresholds.rt_deviation_pct_max
+    # Shown filled in, and the panel reads as customised.
+    body = response.text
+    assert 'name="spd_threshold_500_rt_deviation_pct_max" min="0" step="0.1"\n                       value="1.0"' in body
+    assert "Customised" in body
+
+
+def test_settings_rejects_a_per_spd_override_that_breaks_the_bands(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path
+) -> None:
+    response = _client(_build_app(state_with_instruments)).post(
+        "/settings", data=_threshold_form(spd_threshold_500_peak_area_deviation_pct_warn="40.0"),
+    )
+    assert "never be reached" in response.text
+    assert state_with_instruments.cfg.qc_thresholds_by_spd == {}
+
+
+def test_settings_restore_also_clears_the_per_spd_overrides(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path
+) -> None:
+    state_with_instruments.cfg.qc_thresholds_by_spd = {500: {"rt_deviation_pct_max": 1.0}}
+    _client(_build_app(state_with_instruments)).post(
+        "/settings",
+        data=_threshold_form(spd_threshold_500_rt_deviation_pct_max="1.0", restore_thresholds="1"),
+    )
+    assert state_with_instruments.cfg.qc_thresholds_by_spd == {}
+
+
+def test_settings_save_keeps_the_spd_run_lengths(
+    state_with_instruments: _FakeAppState, tmp_data_dir: Path
+) -> None:
+    """The run-length table is not on the form; a save must not reset it."""
+    state_with_instruments.cfg.spd_run_lengths_min = {60: 21.0, 200: 6.39}
+    _client(_build_app(state_with_instruments)).post("/settings", data=_threshold_form())
+    assert state_with_instruments.cfg.spd_run_lengths_min == {60: 21.0, 200: 6.39}

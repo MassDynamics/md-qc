@@ -103,3 +103,66 @@ def test_observer_smoke_with_polling(tmp_path: Path) -> None:
         observer.stop()
         observer.join(timeout=2.0)
     assert (tmp_path / "smoke.raw", Vendor.THERMO) in seen
+
+
+# ─── Subfolders (v1.3) ──────────────────────────────────────────
+
+
+def _tree(root: Path) -> None:
+    (root / "cohort_A" / "plate_1").mkdir(parents=True)
+    (root / "top.raw").write_bytes(b"x")
+    (root / "cohort_A" / "SSC_r01.raw").write_bytes(b"x")
+    (root / "cohort_A" / "plate_1" / "PCD_r01.raw").write_bytes(b"x")
+    (root / "cohort_A" / "notes.txt").write_text("x")
+
+
+def _scan(root: Path, spec: tuple) -> list[str]:
+    seen: list[Path] = []
+    WatchdogObserver([spec], on_detected=lambda p, v: seen.append(p)).full_scan()
+    return sorted(p.relative_to(root).as_posix() for p in seen)
+
+
+def test_the_scan_stays_in_the_watch_folder_by_default(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    assert _scan(tmp_path, (tmp_path, Vendor.THERMO, "*.raw")) == ["top.raw"]
+    assert _scan(tmp_path, (tmp_path, Vendor.THERMO, "*.raw", False)) == ["top.raw"]
+
+
+def test_the_scan_finds_qc_files_in_subfolders_when_asked(tmp_path: Path) -> None:
+    _tree(tmp_path)
+    assert _scan(tmp_path, (tmp_path, Vendor.THERMO, "*.raw", True)) == [
+        "cohort_A/SSC_r01.raw", "cohort_A/plate_1/PCD_r01.raw", "top.raw",
+    ]
+
+
+def test_the_scan_does_not_look_inside_a_bruker_run(tmp_path: Path) -> None:
+    run = tmp_path / "cohort" / "SSC_r01.d"
+    (run / "nested.d").mkdir(parents=True)
+    (run / "analysis.tdf").write_bytes(b"x")
+    assert _scan(tmp_path, (tmp_path, Vendor.BRUKER, "*.d", True)) == ["cohort/SSC_r01.d"]
+
+
+def test_the_scan_stops_four_folders_down_and_skips_hidden_ones(tmp_path: Path) -> None:
+    deep = tmp_path / "a" / "b" / "c" / "d" / "e"
+    deep.mkdir(parents=True)
+    (tmp_path / "a" / "b" / "c" / "d" / "four.raw").write_bytes(b"x")
+    (deep / "five.raw").write_bytes(b"x")
+    (tmp_path / ".snapshot").mkdir()
+    (tmp_path / ".snapshot" / "old.raw").write_bytes(b"x")
+    assert _scan(tmp_path, (tmp_path, Vendor.THERMO, "*.raw", True)) == ["a/b/c/d/four.raw"]
+
+
+def test_new_files_in_subfolders_raise_events_when_asked(tmp_path: Path) -> None:
+    (tmp_path / "cohort").mkdir()
+    seen: list[Path] = []
+    obs = WatchdogObserver([(tmp_path, Vendor.THERMO, "*.raw", True)], on_detected=lambda p, v: seen.append(p))
+    obs.start()
+    try:
+        (tmp_path / "cohort" / "SSC_r02.raw").write_bytes(b"x")
+        for _ in range(50):
+            if seen:
+                break
+            time.sleep(0.1)
+    finally:
+        obs.stop()
+    assert tmp_path / "cohort" / "SSC_r02.raw" in seen

@@ -410,6 +410,11 @@ class InstrumentConfig(BaseModel):
     file_pattern: str
     template: str
     watcher_overrides: WatcherOverrides | None = None
+    # Also pick up QC files in folders below watch_path, for sites that save a
+    # cohort's raw data, QC runs included, into nested folders.
+    # Off by default: a raw-data share can be large, and every level is
+    # scanned on each pass, down to SUBFOLDER_SCAN_DEPTH.
+    include_subfolders: bool = False
 
     @field_validator("id")
     @classmethod
@@ -458,6 +463,16 @@ class Config(BaseModel):
     # happens to contain PC or SSC can't be taken for a QC run. Custom
     # classifier_rules apply in both modes.
     classification_mode: Literal["lenient", "strict"] = "lenient"
+    # SPD from the run length: the nominal chromatogram end time of each LC
+    # method, in minutes, and how far a run may differ and still match. Plate-loader
+    # file names carry no SPD, and gold standards are kept per SPD. A new
+    # method is a settings change, not a release. Values from the vendor's run of
+    # 24 files on 8 Oct 2026 (200 SPD 6.38-6.40, 300 SPD 3.93-3.95, 500 SPD
+    # 2.29-2.30); 60 and 100 SPD and Whisper Zoom are to come from the vendor.
+    spd_run_lengths_min: dict[int, float] = Field(
+        default_factory=lambda: {200: 6.39, 300: 3.94, 500: 2.30}
+    )
+    spd_run_length_tolerance_min: float = 0.1
 
     @field_validator("peptide_classes")
     @classmethod

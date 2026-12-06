@@ -10,6 +10,31 @@ from __future__ import annotations
 SCAN_INTERVAL_S = 30
 """How often the polling fallback scans the watch directory."""
 
+# How deep the folder scan goes below a watch folder when an instrument
+# watches its subfolders. Raw data trees can be large network shares, and the
+# scan walks them every SCAN_INTERVAL_S, so it stops here.
+SUBFOLDER_SCAN_DEPTH = 4
+
+WATCH_FOLDER_UNREACHABLE_CHECKS = 2
+"""Checks in a row (one per SCAN_INTERVAL_S) a watch folder must fail before
+the user is told it can't be reached. One failed check is often a network
+blip; two is about a minute of outage."""
+
+# ─── Tray: keeping the agent running ────────────────────────────────────────
+AGENT_DOWN_GRACE_S = 30
+"""How long the agent must stop answering before the tray restarts it. Covers a
+Dashboard restart, where the agent relaunches itself within a few seconds."""
+
+AGENT_START_TIMEOUT_S = 90
+"""How long the tray gives a start it asked for before judging it again.
+`mdqc start` alone may wait 45 s for a closing agent to let go."""
+
+AGENT_MAX_RESTARTS = 3
+AGENT_RESTART_WINDOW_S = 600
+"""The tray restarts a stopped agent at most AGENT_MAX_RESTARTS times in
+AGENT_RESTART_WINDOW_S, then stops and says so: a fault that recurs on every
+start is not fixed by starting again."""
+
 STABILITY_WINDOW_S = 60
 """File must show no size/mtime change for this long before promoting STABILIZING → READY."""
 

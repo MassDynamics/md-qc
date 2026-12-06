@@ -170,6 +170,35 @@ _ALIASES: dict[str, list[str]] = {
 }
 
 
+_END_TIME_KEY = "chromatogramendtime"
+# A precursor-level report reaches the transitions' chromatograms through a
+# pivoted column, which Skyline writes once per transition as
+# "<n> <replicate> ChromatogramEndTime". Those columns only exist to find the
+# run length, so they are taken out of the extra metrics afterwards.
+_PIVOTED_END_TIME = re.compile(r"^\d+\s.*chromatogram\s*end\s*time$", re.IGNORECASE)
+
+
+def chromatogram_end_time(targets: list[TargetMetric]) -> float | None:
+    """The run's chromatogram length in minutes, or None if the report has none.
+
+    Read from any ChromatogramEndTime column, plain (a transition-level
+    report) or pivoted per transition (MDQC's own precursor-level one). The
+    longest is the run's: a transition with no signal can end early, never
+    late. Pivoted columns are removed from each target's extra metrics, since
+    their names carry the replicate name and would differ on every run.
+    """
+    longest: float | None = None
+    for t in targets:
+        for key in list(t.extra_metrics):
+            if _normalise(key).endswith(_END_TIME_KEY):
+                value = t.extra_metrics[key]
+                if value is not None and (longest is None or value > longest):
+                    longest = float(value)
+                if _PIVOTED_END_TIME.match(key.strip()):
+                    del t.extra_metrics[key]
+    return longest
+
+
 def _normalise(s: str) -> str:
     return s.strip().lower().replace(" ", "").replace("_", "")
 

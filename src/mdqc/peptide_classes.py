@@ -104,42 +104,75 @@ def filter_for_baseline(
 def compute_digest_efficiency(
     metrics: list[TargetMetric],
 ) -> float | None:
-    """Compute the 0-miss / (0-miss + 1-miss) digest-efficiency ratio.
+    """Fraction of the digest-efficiency peptide that was fully cleaved.
 
-    Operates on the subset of metrics whose ``peptide_class_purpose`` is
-    ``digest_efficiency``. The convention (from the vendor's QC method) is that
-    such a class contains exactly **two** peptides — a 0-miss peptide and
-    its 1-miss partner — with the 0-miss appearing first when sorted by
-    peptide sequence length (the 1-miss is longer by the missed-cleavage
-    residue).
+    Operates on the metrics whose ``peptide_class_purpose`` is
+    ``digest_efficiency``. The fully cleaved form is the shortest sequence in
+    that class that the others are built on; every longer sequence that
+    contains it is a miss-cleaved form of it. The result is::
 
-    Returns ``None`` if no digest_efficiency class is present, or if
-    neither peptide had a detected peak area.
+        cleaved / (cleaved + every miss-cleaved form)
+
+    For the kit that is ISGLIYEETR / (ISGLIYEETR + ISGLIYEETRGVLK +
+    RISGLIYEETR), the formula the vendor confirmed on 25 Nov 2026. Until v1.3 only
+    the two shortest peptides were used, which left ISGLIYEETRGVLK out and
+    overstated the efficiency whenever it was present. A template carrying the
+    old pair alone gives the same number as before.
+
+    A peptide in the class that does not contain the cleaved sequence is not a
+    form of it, and is ignored. A form with no peak counts as zero area: no
+    miss-cleaved product was seen.
+
+    Returns ``None`` when there is no digest-efficiency class, fewer than two
+    forms of the peptide, or no area at all.
     """
-    digest_peps = [m for m in metrics if m.peptide_class_purpose == "digest_efficiency"]
+    digest_peps = [
+        m for m in metrics
+        if m.peptide_class_purpose == "digest_efficiency" and m.peptide_sequence
+    ]
     if not digest_peps:
         return None
-    # Heuristic: shorter sequence is the 0-miss form (the 1-miss adds a
-    # cleavage site residue → longer sequence).
-    by_length = sorted(
+    # The cleaved form is the one the others are built on: the sequence
+    # contained in the most other sequences of the class, the shortest of
+    # those on a tie. Plain "shortest" would pick an unrelated short peptide
+    # sharing the class.
+    def _forms_of(candidate: TargetMetric) -> int:
+        seq = candidate.peptide_sequence or ""
+        return sum(1 for m in digest_peps if m is not candidate and seq in (m.peptide_sequence or ""))
+
+    cleaved = min(
         digest_peps,
-        key=lambda m: len(m.peptide_sequence or ""),
+        key=lambda m: (-_forms_of(m), len(m.peptide_sequence or ""), m.peptide_sequence or ""),
     )
-    if len(by_length) < 2:
+    core = cleaved.peptide_sequence or ""
+    missed = [
+        m for m in digest_peps
+        if m is not cleaved and core in (m.peptide_sequence or "") and m.peptide_sequence != core
+    ]
+    if not missed:
         return None
-    zero_miss = by_length[0]
-    one_miss = by_length[1]
-    zero_area = zero_miss.peak_area or 0.0
-    one_area = one_miss.peak_area or 0.0
-    total = zero_area + one_area
+    cleaved_area = cleaved.peak_area or 0.0
+    total = cleaved_area + sum(m.peak_area or 0.0 for m in missed)
     if total <= 0:
         return None
-    return zero_area / total
+    return cleaved_area / total
+
+
+def digest_efficiency_applies(control_type: object) -> bool:
+    """Whether a run's digest efficiency means anything.
+
+    Only a Process Control Digest (PCD) is digested at the site. The system
+    suitability controls arrive already digested, so a miss-cleavage ratio
+    measured on them says nothing about the site's digestion (the vendor, 25 Nov
+    2026), and reporting one invites reading it as if it did.
+    """
+    return str(getattr(control_type, "value", control_type)) == "PCD"
 
 
 __all__ = [
     "assign_peptide_classes",
     "compute_digest_efficiency",
+    "digest_efficiency_applies",
     "filter_for_baseline",
     "filter_for_recovery",
 ]

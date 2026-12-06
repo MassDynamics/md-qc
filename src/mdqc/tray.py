@@ -12,6 +12,7 @@ from __future__ import annotations
 import contextlib
 import json
 import threading
+import time
 import webbrowser
 from collections.abc import Callable, Iterator
 from typing import Any
@@ -20,6 +21,10 @@ import httpx
 
 from mdqc.config import paths
 from mdqc.config.defaults import (
+    AGENT_DOWN_GRACE_S,
+    AGENT_MAX_RESTARTS,
+    AGENT_RESTART_WINDOW_S,
+    AGENT_START_TIMEOUT_S,
     IPC_HEADER,
     NOTIFICATION_BATCH_WINDOW_S,
     TRAY_RUNTIME_POLL_TIMEOUT_S,
@@ -165,6 +170,92 @@ class _ThreadedBatcher:
             self._pending.clear()
 
 
+class AgentSupervisor:
+    """Decides when the tray restarts an agent that stopped.
+
+    Fed one observation per status check: is the agent answering, and is its
+    runtime file still there. A clean stop (``mdqc stop``, an upgrade, an
+    uninstall) removes the runtime file, so only a crash or a forced end is
+    restarted. The agent gets ``grace_s`` to come back by itself (a Dashboard
+    restart relaunches within seconds), each start gets ``start_timeout_s``,
+    and after ``max_restarts`` restarts in ``window_s`` the tray stops trying
+    and says so once.
+    """
+
+    def __init__(
+        self,
+        *,
+        grace_s: float = AGENT_DOWN_GRACE_S,
+        start_timeout_s: float = AGENT_START_TIMEOUT_S,
+        max_restarts: int = AGENT_MAX_RESTARTS,
+        window_s: float = AGENT_RESTART_WINDOW_S,
+    ) -> None:
+        self.grace_s = grace_s
+        self.start_timeout_s = start_timeout_s
+        self.max_restarts = max_restarts
+        self.window_s = window_s
+        self._down_since: float | None = None
+        self._waiting_until: float | None = None
+        self._restarts: list[float] = []
+        self._gave_up = False
+        self._restarted = False
+
+    def observe(self, *, up: bool, runtime_present: bool, now: float) -> str | None:
+        """``"restart"``, ``"gave_up"``, ``"recovered"`` or None."""
+        if up:
+            self._down_since = None
+            self._waiting_until = None
+            self._gave_up = False
+            if self._restarted:
+                self._restarted = False
+                return "recovered"
+            return None
+        if not runtime_present:
+            self._down_since = None
+            return None
+        if self._waiting_until is not None:
+            if now < self._waiting_until:
+                return None
+            self._waiting_until = None
+        if self._down_since is None:
+            self._down_since = now
+        if now - self._down_since < self.grace_s:
+            return None
+        self._restarts = [t for t in self._restarts if now - t < self.window_s]
+        if len(self._restarts) >= self.max_restarts:
+            if self._gave_up:
+                return None
+            self._gave_up = True
+            return "gave_up"
+        self._restarts.append(now)
+        self._waiting_until = now + self.start_timeout_s
+        self._down_since = None
+        self._restarted = True
+        return "restart"
+
+    def manual_start(self, now: float) -> None:
+        """The user chose Start agent: a fresh allowance of restarts."""
+        self._restarts.clear()
+        self._gave_up = False
+        self._restarted = False
+        self._down_since = None
+        self._waiting_until = now + self.start_timeout_s
+
+
+def _spawn_agent() -> None:
+    """What the Start-menu shortcut runs, minus a second tray."""
+    from mdqc.cli.start import _spawn
+
+    _spawn("start", "--no-tray")
+
+
+def _supervise_by_default() -> bool:
+    """Not when the Windows service runs the agent: its manager restarts it."""
+    from mdqc.cli.start import service_installed
+
+    return not service_installed()
+
+
 class TrayApp:
     def __init__(
         self,
@@ -173,6 +264,9 @@ class TrayApp:
         notifier: Notifier | None = None,
         runtime_file: RuntimeFile | None = None,
         client_factory: Callable[[RuntimeInfo], IpcClient] | None = None,
+        starter: Callable[[], None] | None = None,
+        supervise: bool | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
         self.runtime_poll_timeout_s = runtime_poll_timeout_s
         self.notifier = notifier or Notifier()
@@ -192,6 +286,12 @@ class TrayApp:
         self._icon: Any = None
         self._threads: list[threading.Thread] = []
         self._service_available = False
+        self._starter = starter or _spawn_agent
+        self._supervise = _supervise_by_default() if supervise is None else supervise
+        self._clock = clock
+        self.supervisor = AgentSupervisor()
+        # Watch folders the user has been told are unreachable, by path.
+        self._folders_down: set[str] = set()
 
     @property
     def client(self) -> IpcClient | None:
@@ -243,6 +343,11 @@ class TrayApp:
             pystray.MenuItem(
                 "Open Dashboard", make_opener("/dashboard"),
                 enabled=lambda _i: self._service_available, default=True,
+            ),
+            # Shown only while the agent is down: before, every item greyed
+            # out and nothing in the tray could bring it back.
+            pystray.MenuItem(
+                "Start agent", self._on_start_agent, visible=lambda _i: not self._service_available
             ),
             pystray.MenuItem("Settings", make_opener("/settings"), enabled=lambda _i: self._service_available),
             pystray.MenuItem("Run Diagnostics", make_opener("/diagnostics"), enabled=lambda _i: self._service_available),
@@ -297,6 +402,21 @@ class TrayApp:
             client.resume()
         except Exception as exc:
             log.warning("tray_resume_failed", error=str(exc))
+
+    def _on_start_agent(self, _icon: Any, _item: Any) -> None:
+        self.supervisor.manual_start(self._clock())
+        threading.Thread(target=self._start_agent, daemon=True).start()
+
+    def _start_agent(self) -> None:
+        try:
+            self._starter()
+        except Exception as exc:
+            log.warning("tray_agent_start_failed", error=str(exc))
+            self.notifier.notify(
+                "MD QC agent did not start",
+                "Check the log (tray icon > View Logs).",
+                sound=True,
+            )
 
     def _on_quit(self, icon: Any, _item: Any) -> None:
         self._stop.set()
@@ -372,18 +492,97 @@ class TrayApp:
 
     def _status_refresh_loop(self) -> None:
         while not self._stop.wait(_STATUS_REFRESH_INTERVAL_S):
-            client = self.client
-            icon = self._icon
-            if client is None or icon is None:
-                continue
+            try:
+                self._status_tick()
+            except Exception:
+                log.exception("tray_status_tick_failed")
+
+    def _status_tick(self) -> None:
+        """One status check: the tooltip, watch-folder notices, and whether
+        a stopped agent needs restarting."""
+        client = self.client
+        status: Any = None
+        if client is not None:
             try:
                 status = client.get_status()
-                pending = getattr(status, "pending_count", 0)
             except Exception as exc:
                 log.debug("tray_status_failed", error=str(exc))
-                continue
+        up = status is not None
+        was_up = self._service_available
+        self._service_available = up
+        icon = self._icon
+        if icon is not None:
+            title = (
+                f"MD QC Agent - {getattr(status, 'pending_count', 0)} pending"
+                if up
+                else "MD QC Agent - not running"
+            )
             with contextlib.suppress(Exception):
-                icon.title = f"MD QC Agent - {pending} pending"
+                icon.title = title
+            if up != was_up:
+                with contextlib.suppress(Exception):
+                    icon.update_menu()
+        if up:
+            self._update_watch_folders(getattr(status, "watch_folders", []) or [])
+        if self._supervise:
+            action = self.supervisor.observe(
+                up=up, runtime_present=self.runtime_file.read() is not None, now=self._clock()
+            )
+            self._act(action)
+
+    def _act(self, action: str | None) -> None:
+        if action == "restart":
+            log.warning("tray_restarting_agent")
+            self.notifier.notify(
+                "MD QC agent stopped",
+                "It stopped unexpectedly and is being restarted. "
+                "Details are in the log (tray icon > View Logs).",
+                sound=True,
+            )
+            threading.Thread(target=self._start_agent, daemon=True).start()
+        elif action == "gave_up":
+            log.error("tray_agent_keeps_stopping")
+            minutes = int(self.supervisor.window_s // 60)
+            self.notifier.notify(
+                "MD QC agent keeps stopping",
+                f"It stopped {self.supervisor.max_restarts} times in {minutes} minutes, "
+                "so it won't be restarted automatically. Check the log (tray icon > View Logs), "
+                "then right-click the tray icon and choose Start agent.",
+                sound=True,
+            )
+        elif action == "recovered":
+            log.info("tray_agent_recovered")
+            self.notifier.notify(
+                "MD QC agent running again",
+                "It restarted and is watching your instruments.",
+                sound=False,
+            )
+
+    def _update_watch_folders(self, folders: list[dict[str, str]]) -> None:
+        """Tell the user once when a watch folder goes, and once when it's back.
+
+        Driven by the agent's status rather than its event stream, so a tray
+        that connects mid-outage still hears about it, and a restarted agent
+        (whose folders read "checking" until they settle) can't fake a recovery.
+        """
+        for folder in folders:
+            path = str(folder.get("path", ""))
+            instrument = str(folder.get("instrument_id") or "An instrument")
+            state = folder.get("state")
+            if state == "unreachable" and path not in self._folders_down:
+                self._folders_down.add(path)
+                self.notifier.notify(
+                    f"{instrument}: watch folder unreachable",
+                    f"{path} can't be reached. Runs saved there won't be processed until it's back.",
+                    sound=True,
+                )
+            elif state == "ok" and path in self._folders_down:
+                self._folders_down.discard(path)
+                self.notifier.notify(
+                    f"{instrument}: watch folder back",
+                    f"{path} can be reached again. Runs saved while it was down are being picked up now.",
+                    sound=False,
+                )
 
     def _start_thread(self, target: Callable[[], None], name: str) -> None:
         t = threading.Thread(target=target, name=name, daemon=True)
@@ -450,6 +649,7 @@ def run_tray() -> None:
 
 
 __all__ = [
+    "AgentSupervisor",
     "TrayApp",
     "_open_url",
     "parse_sse_stream",

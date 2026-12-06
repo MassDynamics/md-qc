@@ -195,3 +195,63 @@ def test_run_metrics_digest_efficiency_none_without_class() -> None:
     metrics = [_make("PEP", "Targets", area=1000.0)]
     rm = _run_metrics(metrics, None)
     assert rm.digest_efficiency_pct is None
+
+
+# ─── Three-form digest efficiency and PCD-only reporting (v1.3, issue #19) ────
+
+KIT_RULE = [PeptideClassRule(protein_name="Miss-cleavage_pair", purpose="digest_efficiency")]
+
+
+def _digest(areas: dict[str, float | None]) -> float | None:
+    metrics = [_make(seq, "Miss-cleavage_pair", area=area) for seq, area in areas.items()]
+    assign_peptide_classes(metrics, KIT_RULE)
+    return compute_digest_efficiency(metrics)
+
+
+def test_the_cleaved_form_over_all_three_forms() -> None:
+    """The kit's formula: ISGLIYEETR / (ISGLIYEETR + ISGLIYEETRGVLK + RISGLIYEETR)."""
+    ratio = _digest({"RISGLIYEETR": 0.6e6, "ISGLIYEETR": 4.0e6, "ISGLIYEETRGVLK": 0.4e6})
+    assert ratio == pytest.approx(4.0 / 5.0)
+
+
+def test_the_order_in_the_report_does_not_matter() -> None:
+    forward = _digest({"ISGLIYEETR": 4.0e6, "ISGLIYEETRGVLK": 0.4e6, "RISGLIYEETR": 0.6e6})
+    backward = _digest({"RISGLIYEETR": 0.6e6, "ISGLIYEETRGVLK": 0.4e6, "ISGLIYEETR": 4.0e6})
+    assert forward == backward == pytest.approx(0.8)
+
+
+def test_the_old_two_peptide_template_gives_the_number_it_always_did() -> None:
+    assert _digest({"ISGLIYEETR": 4.2e6, "RISGLIYEETR": 0.87e6}) == pytest.approx(4.2 / 5.07)
+
+
+def test_the_third_form_was_ignored_before_and_is_counted_now() -> None:
+    """The v1.2 rule took the two shortest sequences, which dropped
+    ISGLIYEETRGVLK and overstated efficiency whenever it had any area."""
+    with_third = _digest({"ISGLIYEETR": 4.0e6, "RISGLIYEETR": 0.6e6, "ISGLIYEETRGVLK": 0.4e6})
+    without = _digest({"ISGLIYEETR": 4.0e6, "RISGLIYEETR": 0.6e6})
+    assert with_third is not None and without is not None
+    assert with_third < without
+
+
+def test_a_miss_cleaved_form_with_no_peak_counts_as_none_seen() -> None:
+    assert _digest({"ISGLIYEETR": 4.0e6, "RISGLIYEETR": 1.0e6, "ISGLIYEETRGVLK": None}) == pytest.approx(0.8)
+
+
+def test_a_peptide_that_is_not_a_form_of_the_cleaved_one_is_ignored() -> None:
+    ratio = _digest({"ISGLIYEETR": 4.0e6, "RISGLIYEETR": 1.0e6, "AAAAK": 9.0e6})
+    assert ratio == pytest.approx(0.8)
+
+
+def test_the_cleaved_form_alone_is_not_an_efficiency() -> None:
+    assert _digest({"ISGLIYEETR": 4.0e6}) is None
+
+
+@pytest.mark.parametrize(
+    ("control_type", "applies"),
+    [("PCD", True), ("SSC", False), ("SSC0", False), ("BLANK", False), ("SAMPLE", False)],
+)
+def test_digest_efficiency_is_reported_for_pcd_only(control_type: str, applies: bool) -> None:
+    from mdqc.peptide_classes import digest_efficiency_applies
+    from mdqc.types import ControlType
+
+    assert digest_efficiency_applies(ControlType(control_type)) is applies

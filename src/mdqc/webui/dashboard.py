@@ -91,6 +91,20 @@ def _cloud_mode(state: Any) -> str:
     return "local-only"
 
 
+def _unreachable_folders(state: Any) -> list[dict[str, str]]:
+    """Instruments whose watch folder the agent has reported unreachable."""
+    observer = getattr(state, "observer", None)
+    cfg = getattr(state, "cfg", None)
+    if observer is None or cfg is None or not hasattr(observer, "folder_states"):
+        return []
+    states = observer.folder_states()
+    return [
+        {"instrument_id": inst.id, "path": str(inst.watch_path)}
+        for inst in cfg.instruments
+        if states.get(inst.watch_path) == "unreachable"
+    ]
+
+
 async def _dashboard_context(request: Request) -> dict[str, Any]:
     state = get_state(request)
     cfg = getattr(state, "cfg", None)
@@ -107,6 +121,7 @@ async def _dashboard_context(request: Request) -> dict[str, Any]:
             "instruments": instruments,
             "queue": _queue_counts(state),
             "activity": activity,
+            "unreachable_folders": _unreachable_folders(state),
         }
     )
     return ctx

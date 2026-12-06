@@ -85,3 +85,53 @@ async def test_a_skipped_sample_is_not_announced_as_an_extraction(
     entry = state.activity.recent(1)[0]
     assert entry.result is ExtractionStatus.SKIPPED
     assert entry.detail == "not a QC run"
+
+
+class _RunLengthExtractor(_StubExtractor):
+    def __init__(self, end_min: float | None) -> None:
+        self.end_min = end_min
+
+    async def extract(self, template: Path, raw: Path, **kw: Any) -> ExtractionResult:
+        result = await super().extract(template, raw, **kw)
+        result.chromatogram_end_min = self.end_min
+        return result
+
+
+def _spooled_spd(state: lifecycle.AppState) -> Any:
+    import json
+
+    folder = state.spool.held_dir if any(state.spool.held_dir.glob("*.json")) else state.spool.pending_dir
+    payload = json.loads(next(folder.glob("*_payload.json")).read_text(encoding="utf-8"))
+    return payload["run"]["spd"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("name", "end_min", "spd"),
+    [
+        # A plate-loader name carries no SPD: the run length supplies it.
+        ("SSC_2026-11-20_plate_r01.raw", 2.30, 500),
+        # A name and a run length that agree.
+        ("SSC_200SPD_r01.raw", 6.39, 200),
+        # The run length wins over a mistyped name.
+        ("SSC_200SPD_r02.raw", 3.94, 300),
+        # A run length matching no method leaves the name's SPD alone.
+        ("SSC_200SPD_r03.raw", 9.99, 200),
+        ("SSC_200SPD_r04.raw", None, 200),
+    ],
+)
+async def test_the_run_length_decides_the_spd(
+    tmp_path: Path, tmp_data_dir: Path, name: str, end_min: float | None, spd: int
+) -> None:
+    state, watch, _events = await _state(tmp_path)
+    state.extractor = _RunLengthExtractor(end_min)  # type: ignore[assignment]
+    template = tmp_data_dir / "methods" / "QC_Method.sky"
+    template.parent.mkdir(parents=True, exist_ok=True)
+    template.write_text("<srm_settings/>", encoding="utf-8")
+    raw = watch / name
+    raw.write_bytes(b"x")
+
+    await state.finalizer._callback(raw, Vendor.THERMO)
+
+    assert state.activity.recent(1)[0].result is ExtractionStatus.SUCCESS
+    assert _spooled_spd(state) == spd

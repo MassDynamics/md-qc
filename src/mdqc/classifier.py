@@ -188,6 +188,24 @@ def _extract_lc_serial(stem: str) -> str | None:
     return m.group(1).upper() if m else None
 
 
+def spd_from_run_length(
+    end_min: float | None,
+    run_lengths: dict[int, float],
+    tolerance_min: float,
+) -> int | None:
+    """The SPD whose nominal run length matches this run's, or None.
+
+    Each LC method runs for a fixed time (200 SPD 6.39 min, 300 SPD
+    3.94, 500 SPD 2.30), so the chromatogram length identifies it without
+    relying on the file name. A run matching no entry, or more than one, gives
+    None rather than a guess.
+    """
+    if end_min is None:
+        return None
+    matches = [spd for spd, length in run_lengths.items() if abs(end_min - length) <= tolerance_min]
+    return matches[0] if len(matches) == 1 else None
+
+
 def _extract_spd(stem: str) -> int | None:
     """Parse samples-per-day (SPD) from a filename (e.g. ``200spd``)."""
     m = _SPD_RE.search(stem)

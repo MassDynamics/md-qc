@@ -260,6 +260,10 @@ class ExtractionResult:
     # report) or "file_mtime" (the fallback). Travels in the payload so a
     # fallback is visible on the run itself, not only in a log line.
     acquired_time_source: str | None = None
+    # How long the run's chromatograms are, in minutes, from Skyline's
+    # ChromatogramEndTime. On a known LC method the run length identifies the
+    # method, so this is how SPD is found when the file name doesn't carry it.
+    chromatogram_end_min: float | None = None
 
 
 @dataclass
