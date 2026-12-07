@@ -80,6 +80,20 @@ def _still_held(single_instance, wait_s: float) -> bool:  # type: ignore[no-unty
     return False
 
 
+def _log_refusal() -> None:
+    try:
+        from mdqc.log import configure_logging, get_logger
+
+        configure_logging("info", log_to_console=False)
+        get_logger(__name__).warning(
+            "agent_start_refused",
+            reason="another agent holds the one-agent lock and does not answer",
+            waited_s=HELD_WAIT_S,
+        )
+    except Exception:
+        pass
+
+
 def start_cmd(
     no_tray: bool = typer.Option(False, "--no-tray", help="Start only the agent."),
     open_dashboard: bool = typer.Option(
@@ -96,7 +110,10 @@ def start_cmd(
         agent = "run by the Windows service"
     elif _still_held(single_instance, wait_s=HELD_WAIT_S):
         # An agent this one can't reach: another installation, or one using
-        # a different data folder. Starting a second would just exit.
+        # a different data folder, or one that hung. Starting a second would
+        # just exit. Logged too: run from the shortcut or the tray there is
+        # no console, and this used to fail without a trace.
+        _log_refusal()
         if sys.stderr is not None:
             typer.echo(
                 "Another MD QC agent is already running on this PC (a different "

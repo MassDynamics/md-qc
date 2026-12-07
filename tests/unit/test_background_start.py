@@ -66,9 +66,13 @@ def test_start_refuses_when_an_unreachable_agent_holds_the_pc(
     monkeypatch.setattr(open_cmd, "dashboard_url", lambda page="/dashboard": None)
     monkeypatch.setattr(single_instance, "held_elsewhere", lambda _n: True)
     monkeypatch.setattr(start, "HELD_WAIT_S", 0)
+    logged: list[int] = []
+    monkeypatch.setattr(start, "_log_refusal", lambda: logged.append(1))
     result = runner.invoke(app, ["start"])
     assert result.exit_code == 3
     assert spawned == []
+    # From the shortcut or the tray there is no console: the log must say why.
+    assert logged == [1]
 
 
 def test_windowless_python_prefers_pythonw(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

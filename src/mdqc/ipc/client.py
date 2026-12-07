@@ -28,6 +28,9 @@ class StatusReport:
     failed_count: int
     recent_activity: list[ActivityEntry] = field(default_factory=list)
     local_only_mode: bool = False
+    # Each instrument's watch folder: {"instrument_id", "path", "state"}, the
+    # state being "checking", "ok" or "unreachable". Absent from older agents.
+    watch_folders: list[dict[str, str]] = field(default_factory=list)
 
     def render_text(self) -> str:
         lines: list[str] = []
@@ -74,6 +77,11 @@ class StatusReport:
             failed_count=int(data.get("failed_count", 0) or 0),
             recent_activity=recent,
             local_only_mode=bool(data.get("local_only_mode", False)),
+            watch_folders=[
+                {k: str(v) for k, v in f.items()}
+                for f in (data.get("watch_folders") or [])
+                if isinstance(f, dict)
+            ],
         )
 
     def to_dict(self) -> dict[str, Any]:
@@ -86,6 +94,7 @@ class StatusReport:
             "failed_count": self.failed_count,
             "recent_activity": [e.to_dict() for e in self.recent_activity],
             "local_only_mode": self.local_only_mode,
+            "watch_folders": list(self.watch_folders),
         }
 
 

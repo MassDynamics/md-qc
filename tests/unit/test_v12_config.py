@@ -55,8 +55,11 @@ def test_settings_save_carries_the_new_fields_forward() -> None:
     from mdqc.webui import settings
 
     src = inspect.getsource(settings)
-    assert "qc_thresholds_by_spd=prev.qc_thresholds_by_spd" in src
+    # Per-SPD thresholds are on the form since v1.3; they are parsed, not carried.
+    assert "qc_thresholds_by_spd=qc_thresholds_by_spd" in src
     assert "classification_mode=prev.classification_mode" in src
+    assert "spd_run_lengths_min=prev.spd_run_lengths_min" in src
+    assert "spd_run_length_tolerance_min=prev.spd_run_length_tolerance_min" in src
 
 
 # ── default peptide classes ──────────────────────────────────────────────────

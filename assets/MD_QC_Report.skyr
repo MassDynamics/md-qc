@@ -32,5 +32,9 @@
          silently rewrites. report.py has parsed them since 2026-07. -->
     <column name="Results!*.Value.PeptideResult.ResultFile.AcquiredTime" />
     <column name="Results!*.Value.PeptideResult.ResultFile.ModifiedTime" />
+    <!-- Run length, for SPD: each LC method runs for a fixed time. Skyline
+         exposes it only on a transition's chromatogram, so this pivots one
+         column per transition; report.py keeps the longest and drops the rest. -->
+    <column name="Transitions!*.Results!*.Value.Chromatogram.ChromatogramEndTime" />
   </view>
 </views>

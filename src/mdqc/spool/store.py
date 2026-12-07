@@ -12,6 +12,7 @@ from uuid import UUID, uuid4
 
 from mdqc.config import paths
 from mdqc.config.defaults import MAX_PENDING_MB, PAYLOAD_SCHEMA_VERSION
+from mdqc.peptide_classes import digest_efficiency_applies
 from mdqc.types import ExtractionResult, QcPayload, RunClassification, Vendor
 
 log = logging.getLogger(__name__)
@@ -233,6 +234,13 @@ class Spool:
 
         target_metrics = [_target_metric_to_dict(tm) for tm in extraction.target_metrics]
         run_metrics = _run_metrics_to_dict(extraction.run_metrics) or {}
+        # Digest efficiency is a property of the site's digestion, so it is
+        # reported for a PCD run only. An SSC arrives pre-digested; its
+        # miss-cleavage ratio is the vendor's, not the site's.
+        if "digest_efficiency_pct" in run_metrics and not digest_efficiency_applies(
+            classification.control_type
+        ):
+            run_metrics["digest_efficiency_pct"] = None
 
         payload = QcPayload(
             schema_version=PAYLOAD_SCHEMA_VERSION,

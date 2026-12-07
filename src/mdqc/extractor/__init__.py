@@ -13,6 +13,7 @@ from mdqc.config.paths import methods_dir
 from mdqc.config.schema import PeptideClassRule, SkylineConfig
 from mdqc.extractor.report import (
     ReportFormatError,
+    chromatogram_end_time,
     collapse_transitions_to_peptides,
     parse_skyline_csv,
     parse_skyline_run_metadata,
@@ -356,6 +357,7 @@ class Extractor:
                     n_before, len(target_metrics),
                 )
 
+        result.chromatogram_end_min = chromatogram_end_time(target_metrics)
         assign_peptide_classes(target_metrics, self._peptide_class_rules)
         result.target_metrics = target_metrics
         result.run_metrics = _run_metrics(target_metrics, self._peptide_class_rules)

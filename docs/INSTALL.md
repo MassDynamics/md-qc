@@ -110,7 +110,7 @@ With Python 3.11 or newer installed (§2), download the script for the release
 and run it:
 
 ```powershell
-Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/MassDynamics/md-qc/v1.2.4/scripts/install.ps1 -OutFile install.ps1
+Invoke-WebRequest -UseBasicParsing https://raw.githubusercontent.com/MassDynamics/md-qc/v1.3.0/scripts/install.ps1 -OutFile install.ps1
 powershell -ExecutionPolicy Bypass -File install.ps1
 ```
 
@@ -149,7 +149,7 @@ The same install by hand (no startup entry or shortcuts; start it as in §5):
 
 ```powershell
 py -3 -m venv C:\MassDynamics\mdqc
-C:\MassDynamics\mdqc\Scripts\pip install "mdqc[tray] @ https://github.com/MassDynamics/md-qc/archive/refs/tags/v1.2.4.tar.gz"
+C:\MassDynamics\mdqc\Scripts\pip install "mdqc[tray] @ https://github.com/MassDynamics/md-qc/archive/refs/tags/v1.3.0.tar.gz"
 ```
 
 Calling the environment's `pip` and `mdqc` by full path means you never have to
@@ -172,7 +172,7 @@ Either way you should now be able to run:
 ```powershell
 C:\MassDynamics\mdqc\Scripts\mdqc version
 ```
-and see `mdqc 1.2.4`.
+and see `mdqc 1.3.0`.
 
 How the setup program in Option A is built, tested and signed is in
 [`installer/README.md`](../installer/README.md).
@@ -259,6 +259,8 @@ vendor = "thermo"
 watch_path = "D:\\Acquisition\\QC\\raw"                       # <-- EDIT (where Astral writes .raw files)
 file_pattern = "*.raw"
 template = "QC_Method.sky"
+# include_subfolders = true   # also pick up QC files saved in folders below
+#                             # watch_path, down to four levels (Settings has a box)
 # method_name and lc_column are reserved: the payload carries them, but the
 # agent has no source for either yet, so both are always null.
 
@@ -279,6 +281,17 @@ template = "QC_Method.sky"
 # inherited.
 # [qc_thresholds_by_spd.500]
 # rt_deviation_pct_max = 1.0
+
+# SPD from the run length — each LC method runs for a fixed time, so the
+# chromatogram length names the SPD even when the file name doesn't. The file
+# name is used when no method matches. Add a method here, in minutes; no new
+# version is needed. Needs the ChromatogramEndTime column, which the bundled
+# report has from v1.3.
+# spd_run_length_tolerance_min = 0.1
+# [spd_run_lengths_min]
+# 200 = 6.39
+# 300 = 3.94
+# 500 = 2.30
 
 # Strict naming — only a QC type at the very start of the name (PCD96_…,
 # SSC_…, SSCBASE_…) counts. Use it once automated
@@ -411,6 +424,9 @@ the acquisition. See *Troubleshooting* below.
 | Agent log says `MD_QC_Report does not exist` | `MD_QC_Report.skyr` missing from `methods/` | Copy it in. It ships with the agent under `src/mdqc/methods/`. |
 | Skyline error: `file is being used by another process` | Concurrent Skyline runs writing to the same `.skyd` cache | Already handled in code via per-extraction temp dir + library hardlinking. If you still see this, kill all stuck `SkylineCmd.exe` processes via Task Manager and restart the agent. |
 | `instrument_id` shows as filename prefix instead of your config ID | The watch path differs from `instrument.watch_path` after `.resolve()` (mapped/UNC drive issue) | The agent has a single-instrument fallback; if you have one instrument configured, this works automatically. For multi-instrument setups use UNC paths consistently. |
+| Notification "watch folder unreachable", and a warning on the dashboard | The instrument's watch folder (often a network drive) hasn't answered for about a minute. The agent keeps running and watching the other instruments | Reconnect the drive or share. The agent checks every 30 seconds, says when the folder is back, and then processes runs saved in the meantime |
+| Notification "MD QC agent stopped" or "keeps stopping" | The agent stopped unexpectedly. The tray restarts it, up to 3 times in 10 minutes | Check the log (tray icon > View Logs). Start it again from the tray icon's **Start agent** item, or *Start menu > Mass Dynamics QC > MD QC Agent* |
+| SPD missing on runs whose names carry none, after upgrading | An install from before v1.3 keeps its own `MD_QC_Report.skyr`, which has no ChromatogramEndTime column, so the SPD comes from the file name only | If you use the bundled report, rename `MD_QC_Report.skyr` in `C:\ProgramData\MassDynamics\QC\methods` (for example to `MD_QC_Report.old.skyr`) and restart the agent: it puts the new one in. If you use your own report, add **Chromatogram End Time** to it in Skyline's report editor |
 | Empty Library Dot Product panel | Skyline didn't compute library scores for these peaks (insufficient fragments or no library match) | The dashboard now auto-hides empty metrics — refresh to reflow |
 
 ### Where to look for logs

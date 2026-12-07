@@ -351,6 +351,60 @@ THRESHOLD_GROUPS: list[dict[str, Any]] = [
 ]
 
 
+SPD_THRESHOLD_PREFIX = "spd_threshold_"
+"""Form names for per-SPD overrides: ``spd_threshold_<spd>_<field>``."""
+
+
+def _spd_thresholds_ctx(cfg: Config) -> dict[str, Any]:
+    """The per-SPD override table: one row per known SPD, a blank cell meaning
+    "use the value above".
+
+    The rows are every SPD the agent can recognise from the run length, plus
+    any that already have overrides in the config file, so nothing set by hand
+    disappears from view.
+    """
+    labels = {name: label for group in THRESHOLD_GROUPS for name, label, _hint in group["fields"]}
+    spds = sorted(set(cfg.spd_run_lengths_min) | set(cfg.qc_thresholds_by_spd))
+    rows = []
+    for spd in spds:
+        overrides = cfg.qc_thresholds_by_spd.get(spd, {})
+        rows.append({
+            "spd": spd,
+            "cells": [
+                {
+                    "name": f"{SPD_THRESHOLD_PREFIX}{spd}_{name}",
+                    "value": overrides.get(name, ""),
+                    "placeholder": getattr(cfg.qc_thresholds, name),
+                }
+                for name in QC_THRESHOLD_FIELDS
+            ],
+        })
+    return {
+        "columns": [labels.get(name, name) for name in QC_THRESHOLD_FIELDS],
+        "rows": rows,
+    }
+
+
+def _parse_spd_thresholds(form: Any) -> dict[int, dict[str, float]]:
+    """Per-SPD overrides from the form. A blank or unreadable cell is no override."""
+    by_spd: dict[int, dict[str, float]] = {}
+    for key in form:
+        if not key.startswith(SPD_THRESHOLD_PREFIX):
+            continue
+        spd_text, _, name = key[len(SPD_THRESHOLD_PREFIX):].partition("_")
+        if not spd_text.isdigit() or name not in QC_THRESHOLD_FIELDS:
+            continue
+        raw = str(form.get(key, "")).strip()
+        if not raw:
+            continue
+        try:
+            value = float(raw)
+        except ValueError:
+            continue
+        by_spd.setdefault(int(spd_text), {})[name] = value
+    return by_spd
+
+
 def _thresholds_ctx(cfg: Config) -> list[dict[str, Any]]:
     """Render-ready threshold groups with current and shipped values."""
     shipped = QcThresholdsConfig()
@@ -457,7 +511,8 @@ def _settings_context(
         "retention_low": cfg.spool.completed_retention_count < RETENTION_LOW_WATERMARK,
         "retention_low_watermark": RETENTION_LOW_WATERMARK,
         "threshold_groups": _thresholds_ctx(cfg),
-        "thresholds_are_default": cfg.qc_thresholds.is_default(),
+        "spd_thresholds": _spd_thresholds_ctx(cfg),
+        "thresholds_are_default": cfg.qc_thresholds.is_default() and not cfg.qc_thresholds_by_spd,
         "saved": saved,
         "error": error,
         "cloud_changed": cloud_changed,
@@ -493,6 +548,8 @@ def _parse_instruments(form: dict[str, Any]) -> list[InstrumentConfig]:
         raw_path = str(form.get(f"watch_path_{idx}", "")).strip()
         raw_pattern = str(form.get(f"file_pattern_{idx}", "")).strip()
         raw_template = str(form.get(f"template_{idx}", "QC_Method.sky")).strip()
+        # A checkbox posts only when ticked.
+        subfolders = str(form.get(f"include_subfolders_{idx}", "")).lower() in ("on", "true", "1")
 
         if not raw_id and not raw_path:
             continue  # skip completely empty rows
@@ -504,6 +561,7 @@ def _parse_instruments(form: dict[str, Any]) -> list[InstrumentConfig]:
             watch_path=Path(raw_path or "."),
             file_pattern=raw_pattern or vendor.default_file_pattern,
             template=raw_template or "QC_Method.sky",
+            include_subfolders=subfolders,
         ))
 
     return instruments
@@ -614,7 +672,9 @@ async def settings_post(request: Request) -> HTMLResponse:
         # back to the published defaults from an unknown state.
         if "restore_thresholds" in form:
             qc_thresholds = QcThresholdsConfig()
+            qc_thresholds_by_spd: dict[int, dict[str, float]] = {}
         else:
+            qc_thresholds_by_spd = _parse_spd_thresholds(form)
             qc_thresholds = QcThresholdsConfig(
                 **{
                     name: _parse_float(
@@ -657,9 +717,11 @@ async def settings_post(request: Request) -> HTMLResponse:
             classifier_rules=classifier_rules,
             peptide_classes=prev.peptide_classes,
             qc_thresholds=qc_thresholds,
-            # Not on this form yet; carried forward so a save can't reset them.
-            qc_thresholds_by_spd=prev.qc_thresholds_by_spd,
+            qc_thresholds_by_spd=qc_thresholds_by_spd,
             classification_mode=prev.classification_mode,
+            # Not on this form; carried forward so a save can't reset them.
+            spd_run_lengths_min=prev.spd_run_lengths_min,
+            spd_run_length_tolerance_min=prev.spd_run_length_tolerance_min,
         )
 
         # The running Uploader was built once at startup from a snapshot of

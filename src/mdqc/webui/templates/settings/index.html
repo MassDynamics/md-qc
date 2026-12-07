@@ -145,6 +145,11 @@
   .threshold-input { display: flex; align-items: center; gap: 0.35rem; }
   .threshold-input input { width: 90px; max-width: 90px; text-align: right; }
   .threshold-input .pct { color: var(--muted); font-size: 0.9em; }
+  table.spd-thresholds { border-collapse: collapse; font-size: 0.85em; }
+  table.spd-thresholds th { font-weight: 500; text-align: left; padding: 0.25rem 0.4rem; vertical-align: bottom; }
+  table.spd-thresholds td { padding: 0.2rem 0.4rem; }
+  table.spd-thresholds input { width: 70px; text-align: right; }
+  table.spd-thresholds input::placeholder { color: var(--muted); opacity: 0.6; }
   .threshold-changed {
     font-size: 0.78em; color: var(--warn); margin-left: 0.5rem;
   }
@@ -201,7 +206,8 @@
         <div>
           <input type="text" name="watch_path_{{ ic.idx }}"
                  value="{{ ic.inst.watch_path }}" placeholder="e.g. D:\Data">
-          <div class="field-hint">Directory the agent monitors for new raw files.</div>
+          <label style="display:flex; gap:0.4rem; align-items:center; margin-top:0.35rem; font-weight:normal;"><input type="checkbox" name="include_subfolders_{{ ic.idx }}"{% if ic.inst.include_subfolders %} checked{% endif %}> Also watch subfolders</label>
+          <div class="field-hint">Directory the agent monitors for new raw files. Tick the box to also pick up QC files saved in folders below it, up to four levels down.</div>
         </div>
       </div>
 
@@ -265,7 +271,8 @@
         <label>Watch path</label>
         <div>
           <input type="text" name="watch_path_0" value="" placeholder="e.g. D:\Data">
-          <div class="field-hint">Directory the agent monitors for new raw files.</div>
+          <label style="display:flex; gap:0.4rem; align-items:center; margin-top:0.35rem; font-weight:normal;"><input type="checkbox" name="include_subfolders_0"> Also watch subfolders</label>
+          <div class="field-hint">Directory the agent monitors for new raw files. Tick the box to also pick up QC files saved in folders below it, up to four levels down.</div>
         </div>
       </div>
 
@@ -531,6 +538,30 @@
         {% endfor %}
         {% endfor %}
 
+        <div class="threshold-group">Per SPD</div>
+        <p class="field-hint" style="margin:0 0 .5rem;">
+          A shorter gradient can need tighter limits: a retention-time tolerance that suits 200 SPD
+          is too loose at 500 SPD. Fill in only what should differ for that SPD; a blank cell uses
+          the value above, shown faintly.
+        </p>
+        <div style="overflow-x:auto;">
+        <table class="spd-thresholds">
+          <thead><tr><th>SPD</th>{% for c in spd_thresholds.columns %}<th>{{ c }} (%)</th>{% endfor %}</tr></thead>
+          <tbody>
+          {% for row in spd_thresholds.rows %}
+          <tr>
+            <td><strong>{{ row.spd }}</strong></td>
+            {% for cell in row.cells %}
+            <td><input type="number" name="{{ cell.name }}" min="0" step="0.1"
+                       value="{{ cell.value }}" placeholder="{{ cell.placeholder }}"
+                       aria-label="{{ spd_thresholds.columns[loop.index0] }} at {{ row.spd }} SPD"></td>
+            {% endfor %}
+          </tr>
+          {% endfor %}
+          </tbody>
+        </table>
+        </div>
+
         <div style="margin-top:1rem;">
           <button type="submit" name="restore_thresholds" value="1" class="btn"
                   {% if thresholds_are_default %}disabled{% endif %}>
@@ -634,7 +665,8 @@ function addInstrument() {
       <label>Watch path</label>
       <div>
         <input type="text" name="watch_path_${idx}" value="" placeholder="e.g. D:\\Data">
-        <div class="field-hint">Directory the agent monitors for new raw files.</div>
+        <label style="display:flex; gap:0.4rem; align-items:center; margin-top:0.35rem; font-weight:normal;"><input type="checkbox" name="include_subfolders_${idx}"> Also watch subfolders</label>
+          <div class="field-hint">Directory the agent monitors for new raw files. Tick the box to also pick up QC files saved in folders below it, up to four levels down.</div>
       </div>
     </div>
 

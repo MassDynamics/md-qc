@@ -382,6 +382,12 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
     return sign + d.toFixed(1) + unit + ' ' + BASES[basis].label;
   }
 
+  // Retention times are stored in minutes and shown in seconds. At 500 SPD
+  // the whole gradient is about two minutes, and peptides a few seconds apart
+  // (VSFELFADK and YISPDQLADLYK) look identical to two decimals of a minute
+  //.
+  const rtSec = min => (min * 60).toFixed(1) + ' s';
+
   function rtRange() {
     let lo = Infinity, hi = -Infinity;
     runs.forEach(r => Object.values(r.peptides || {}).forEach(p => {
@@ -430,7 +436,7 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
     parts.push(fmtDev(d));
     if (p) {
       if (p.retention_time !== null && p.retention_time !== undefined) {
-        parts.push('RT ' + p.retention_time.toFixed(2) + ' min');
+        parts.push('RT ' + rtSec(p.retention_time));
       }
       if (p.isotope_dot_product !== null && p.isotope_dot_product !== undefined) {
         parts.push('idotp ' + p.isotope_dot_product.toFixed(3));
@@ -527,7 +533,7 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
         }
         const tip = [
           pepLabel(key),
-          'RT ' + p.retention_time.toFixed(2) + ' min',
+          'RT ' + rtSec(p.retention_time),
           rtNote,
           (p.isotope_dot_product !== null && p.isotope_dot_product !== undefined)
             ? 'idotp ' + p.isotope_dot_product.toFixed(3) : '',
@@ -547,14 +553,14 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
       const st = s[key];
       if (st.rtMedian === null) return;
       baseSticks += '<div class="gs-stick big" style="left:' + pct(st.rtMedian) + '%;background:' + colorFor(i) +
-        '" title="median ' + st.rtMedian.toFixed(2) + ' min"></div>';
+        '" title="median ' + rtSec(st.rtMedian) + '"></div>';
     });
     html += '<div class="gs-run-row" style="border-top:1px solid var(--border); margin-top:4px; padding-top:6px;">' +
       '<div class="gs-run-label"><strong>Selection median</strong><span class="muted" style="font-size:.8em;"> (ticked runs)</span></div><div class="gs-track">' + baseSticks + '</div></div>';
 
     const ticks = [0, 1, 2, 3, 4].map(i => rtMin + (rtMax - rtMin) * i / 4);
-    html += '<div class="gs-run-row"><div class="gs-run-label muted">RT (min)</div><div class="gs-axis">' +
-      ticks.map(t => '<span style="left:' + pct(t) + '%;">' + t.toFixed(1) + '</span>').join('') + '</div></div>';
+    html += '<div class="gs-run-row"><div class="gs-run-label muted">RT (s)</div><div class="gs-axis">' +
+      ticks.map(t => '<span style="left:' + pct(t) + '%;">' + (t * 60).toFixed(0) + '</span>').join('') + '</div></div>';
 
     el.innerHTML = html;
   }
@@ -566,7 +572,7 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
     // percentage of an absolute retention time is not comparable between
     // peptides eluting at different points in the gradient.
     let head = '<thead><tr><th>Peptide</th><th class="num">Median area</th><th class="num">Area CV%</th>' +
-      '<th class="num">Median RT (min)</th><th class="num">RT sd (s)</th>' +
+      '<th class="num">Median RT (s)</th><th class="num">RT sd (s)</th>' +
       '<th class="num">n</th></tr></thead>';
     let body = '<tbody>';
     peptideOrder.forEach((key, i) => {
@@ -576,7 +582,7 @@ const RT_DEVIATION_PCT_MAX = {{ rt_dev_pct_max | tojson }};
       body += '<td><span class="gs-swatch" style="background:' + colorFor(i) + '"></span>' + pepLabel(key) + '</td>';
       body += '<td class="num">' + fmtNum(st.areaMedian, 0) + '</td>';
       body += '<td class="num">' + (cv !== null ? cv.toFixed(1) + '%' : '—') + '</td>';
-      body += '<td class="num">' + (st.rtMedian !== null ? st.rtMedian.toFixed(2) : '—') + '</td>';
+      body += '<td class="num">' + (st.rtMedian !== null ? (st.rtMedian * 60).toFixed(1) : '—') + '</td>';
       body += '<td class="num">' + (st.rtSd !== null ? (st.rtSd * 60).toFixed(1) : '—') + '</td>';
       body += '<td class="num">' + st.n + '</td>';
       body += '</tr>';

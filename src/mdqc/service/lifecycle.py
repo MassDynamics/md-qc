@@ -21,7 +21,7 @@ from sse_starlette.sse import EventSourceResponse
 from mdqc import __version__ as _agent_version
 from mdqc import upload_gate
 from mdqc.activity_log import ActivityEntry, ActivityLog
-from mdqc.classifier import classify_file
+from mdqc.classifier import classify_file, spd_from_run_length
 from mdqc.config import load_or_exit, paths
 from mdqc.config.defaults import (
     IPC_HEADER,
@@ -202,6 +202,7 @@ def build_api(state: AppState) -> FastAPI:
             "failed_count": _count_dir(state.spool.failed_dir),
             "recent_activity": [e.to_dict() for e in state.activity.recent(20)],
             "local_only_mode": state.uploader.is_local_only,
+            "watch_folders": watch_folder_states(state),
         }
 
     @app.get("/api/diagnostics")
@@ -572,6 +573,27 @@ async def _build_state(cfg: Config) -> AppState:
                 await _fail(reason)
                 return
 
+            # The run length names the LC method, so it decides the SPD when
+            # it matches a known method. The file name is the fallback: plate-loader
+            # names carry no SPD, and a typed one can be wrong.
+            run_spd = spd_from_run_length(
+                extraction_result.chromatogram_end_min,
+                state.cfg.spd_run_lengths_min,
+                state.cfg.spd_run_length_tolerance_min,
+            )
+            if run_spd is not None:
+                if classification.spd not in (None, run_spd):
+                    log.warning(
+                        "spd_name_disagrees_with_run_length",
+                        extra={
+                            "path": str(path),
+                            "spd_from_name": classification.spd,
+                            "spd_from_run_length": run_spd,
+                            "run_length_min": extraction_result.chromatogram_end_min,
+                        },
+                    )
+                classification.spd = run_spd
+
             # Express this run against the active SSC0 baseline for its
             # (instrument, SPD), if one has been recorded. Returns (None,
             # None) until an engineer saves a baseline on the Gold Standards
@@ -669,9 +691,9 @@ async def reload_watcher(state: AppState) -> None:
     if new is None:
         return
     try:
-        new.start()
+        # Checks every folder, which can block on a share that is down.
+        await asyncio.to_thread(new.start)
     except Exception as exc:
-        # A watch path that doesn't exist yet; Settings shows it as such.
         log.warning("watcher_reload_failed", extra={"error": str(exc)})
         with contextlib.suppress(Exception):
             new.stop()
@@ -687,8 +709,9 @@ def _build_observer(
         log.warning("no instruments configured; watcher disabled")
         return None
 
-    specs: list[tuple[Path, Vendor, str]] = [
-        (inst.watch_path, inst.vendor, inst.file_pattern) for inst in state.cfg.instruments
+    specs: list[tuple[Path, Vendor, str, bool]] = [
+        (inst.watch_path, inst.vendor, inst.file_pattern, inst.include_subfolders)
+        for inst in state.cfg.instruments
     ]
 
     def _on_detected(path: Path, vendor: Vendor) -> None:
@@ -703,6 +726,26 @@ def _build_observer(
             )
 
     return WatchdogObserver(specs, on_detected=_on_detected)
+
+
+def watch_folder_states(state: AppState) -> list[dict[str, str]]:
+    """Each instrument's watch folder and whether it can be reached.
+
+    ``state`` is ``checking`` until the first checks settle, then ``ok`` or
+    ``unreachable``. The tray notifies from this and the dashboard shows it.
+    """
+    observer = state.observer
+    if observer is None:
+        return []
+    states = observer.folder_states()
+    out = []
+    for inst in state.cfg.instruments:
+        folder_state = states.get(inst.watch_path)
+        if folder_state is not None:
+            out.append(
+                {"instrument_id": inst.id, "path": str(inst.watch_path), "state": folder_state}
+            )
+    return out
 
 
 async def _finalizer_loop(state: AppState) -> None:
@@ -817,7 +860,13 @@ async def main_async(*, service_mode: bool) -> int:
 
     state.observer = _build_observer(state, loop)
     if state.observer is not None:
-        state.observer.start()
+        # A watch folder that is down must not stop the agent (2026-12-02: a
+        # mapped drive still reconnecting did). start() checks each folder,
+        # which can block on a dead share, so off the event loop.
+        try:
+            await asyncio.to_thread(state.observer.start)
+        except Exception:
+            log.exception("watcher_start_failed")
 
     finalizer_task = asyncio.create_task(_finalizer_loop(state))
     uploader_task = asyncio.create_task(state.uploader_worker.run(state.stop_event))
