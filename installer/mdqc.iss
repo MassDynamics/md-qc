@@ -1,9 +1,13 @@
 ; MD QC Agent - Windows setup program (Inno Setup 6).
 ;
 ; Built by scripts/build_installer.py, which stages MDQC with its own Python
-; in build\installer\app and passes AppVersion and SourceDir:
+; in build\installer\app and passes AppVersion, AppVersionNumeric and SourceDir:
 ;
-;   ISCC /DAppVersion=1.3.0 /DSourceDir=...\build\installer\app installer\mdqc.iss
+;   ISCC /DAppVersion=<version> /DAppVersionNumeric=<x.y.z> /DSourceDir=...\build\installer\app installer\mdqc.iss
+;
+; AppVersion is the package version as it is, including a test-build suffix
+; (1.4.0rc1). Windows' file version must be numbers only, so
+; VersionInfoVersion takes AppVersionNumeric (1.4.0).
 ;
 ; The result needs no Python, no PowerShell and no internet on the target PC,
 ; so it can be copied to a USB stick. By default it installs for the current
@@ -13,6 +17,9 @@
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+#ifndef AppVersionNumeric
+  #define AppVersionNumeric "0.0.0"
 #endif
 #ifndef SourceDir
   #define SourceDir "..\build\installer\app"
@@ -31,7 +38,7 @@ AppVerName={#AppName} {#AppVersion}
 AppPublisher=Mass Dynamics
 AppPublisherURL=https://massdynamics.com
 AppSupportURL=https://github.com/MassDynamics/md-qc
-VersionInfoVersion={#AppVersion}
+VersionInfoVersion={#AppVersionNumeric}
 DefaultDirName={autopf}\Mass Dynamics\MDQC
 DefaultGroupName=Mass Dynamics QC
 DisableProgramGroupPage=yes

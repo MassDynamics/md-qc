@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -151,9 +152,27 @@ def find_iscc(explicit: str | None) -> Path:
     sys.exit("Inno Setup's ISCC.exe not found. Install Inno Setup 6, or pass --iscc.")
 
 
+def numeric_version(ver: str) -> str:
+    """The x.y.z part of a version, for Windows' numbers-only file version.
+
+    1.4.0rc1 -> 1.4.0. Inno Setup refuses VersionInfoVersion with letters in it.
+    """
+    match = re.match(r"\d+(?:\.\d+){0,3}", ver)
+    if not match:
+        sys.exit(f"Version {ver!r} does not start with a number.")
+    return match.group(0)
+
+
 def compile_installer(iscc: Path, ver: str, sign_cmd: str | None) -> Path:
     DIST.mkdir(exist_ok=True)
-    cmd = [iscc, "/Qp", f"/DAppVersion={ver}", f"/DSourceDir={APP}", f"/O{DIST}"]
+    cmd = [
+        iscc,
+        "/Qp",
+        f"/DAppVersion={ver}",
+        f"/DAppVersionNumeric={numeric_version(ver)}",
+        f"/DSourceDir={APP}",
+        f"/O{DIST}",
+    ]
     if sign_cmd:
         cmd.append(f"/Smdqcsign={sign_cmd}")
         cmd.append("/DSign")

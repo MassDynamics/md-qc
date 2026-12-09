@@ -201,12 +201,24 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # The tag must be "v" + the version in pyproject.toml, exactly: v1.4.0
+      # for a release, v1.4.0rc1 for a test build. A version with letters in
+      # it is a test build: it is published as a pre-release and never marked
+      # latest, so installed agents (which ask for releases/latest) are not
+      # offered it.
       - name: Read version from pyproject.toml
         id: version
         shell: bash
         run: |
           version=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match pyproject.toml version $version (expected v$version)."
+            exit 1
+          fi
+          if [[ "$version" =~ [a-zA-Z] ]]; then prerelease=true; latest=false; else prerelease=false; latest=true; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+          echo "latest=$latest" >> "$GITHUB_OUTPUT"
 
       # No binary is attached. The frozen build still runs in `build-exe` as a
       # packaging check, but an unsigned 31 MB executable is the hardest thing
@@ -221,7 +233,9 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           files: dist/MDQC-Setup-${{ steps.version.outputs.version }}.exe
-          name: MD QC Agent v${{ steps.version.outputs.version }}
+          name: MD QC Agent v${{ steps.version.outputs.version }}${{ steps.version.outputs.prerelease == 'true' && ' (test build)' || '' }}
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
+          make_latest: ${{ steps.version.outputs.latest }}
           generate_release_notes: true
           body: |
             ## Install from a USB stick (no Python or PowerShell needed)
