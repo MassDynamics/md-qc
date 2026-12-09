@@ -17,6 +17,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+from packaging.version import InvalidVersion, Version
 
 from mdqc import __version__ as _agent_version
 from mdqc.config import paths
@@ -93,26 +94,20 @@ class _CheckState:
             log.warning("update_state_write_failed", error=str(exc))
 
 
-def _parse_version(tag: str) -> tuple[int, ...] | None:
-    stripped = tag.lstrip("vV").strip()
+def _parse_version(tag: str) -> Version | None:
+    """A release tag or version string as a PEP 440 version, or None.
+
+    Uses the standard ``packaging`` comparison so a test build sorts before
+    its release: 1.4.0rc1 < 1.4.0 < 1.4.1. A hand-rolled parser read 1.4.0rc1
+    as 1.4.0, so a PC on a test build was never offered the release.
+    """
+    stripped = tag.strip().lstrip("vV").strip()
     if not stripped:
         return None
-    parts = stripped.split(".")
-    out: list[int] = []
-    for part in parts:
-        digits = ""
-        for ch in part:
-            if ch.isdigit():
-                digits += ch
-            else:
-                break
-        if not digits:
-            return None
-        try:
-            out.append(int(digits))
-        except ValueError:
-            return None
-    return tuple(out) if out else None
+    try:
+        return Version(stripped)
+    except InvalidVersion:
+        return None
 
 
 def _is_newer(remote: str, current: str) -> bool | None:
@@ -120,10 +115,7 @@ def _is_newer(remote: str, current: str) -> bool | None:
     c = _parse_version(current)
     if r is None or c is None:
         return None
-    length = max(len(r), len(c))
-    r_padded = r + (0,) * (length - len(r))
-    c_padded = c + (0,) * (length - len(c))
-    return r_padded > c_padded
+    return r > c
 
 
 class UpdateChecker:

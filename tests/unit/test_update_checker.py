@@ -6,14 +6,15 @@ from pathlib import Path
 import httpx
 import pytest
 import respx
+from packaging.version import Version
 
 from mdqc.config.defaults import GITHUB_RELEASES_API
 from mdqc.update_checker import UpdateChecker, UpdateInfo, _is_newer, _parse_version
 
 
 def test_parse_version_strips_prefix() -> None:
-    assert _parse_version("v1.2.3") == (1, 2, 3)
-    assert _parse_version("0.7.0") == (0, 7, 0)
+    assert _parse_version("v1.2.3") == Version("1.2.3")
+    assert _parse_version("0.7.0") == Version("0.7.0")
 
 
 def test_parse_version_returns_none_on_garbage() -> None:
@@ -27,7 +28,16 @@ def test_is_newer_basic() -> None:
     assert _is_newer("0.6.0", "0.6.0") is False
     assert _is_newer("0.5.0", "0.6.0") is False
     assert _is_newer("0.6", "0.6.0") is False
+    assert _is_newer("1.10.0", "1.9.0") is True
     assert _is_newer("garbage", "0.1.0") is None
+
+
+def test_test_build_is_offered_the_release() -> None:
+    """A PC on a release candidate must be offered the final release."""
+    assert _is_newer("v1.4.0", "1.4.0rc1") is True
+    assert _is_newer("v1.4.0rc2", "1.4.0rc1") is True
+    assert _is_newer("v1.4.0rc1", "1.4.0") is False
+    assert _is_newer("v1.4.0rc1", "1.3.0") is True
 
 
 @pytest.mark.asyncio
