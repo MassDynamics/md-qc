@@ -60,7 +60,7 @@ def test_set_version_rewrites_a_copy(tmp_path: Path) -> None:
     for rel in [*sv.BUILD_PLACES, *sv.DOC_PLACES]:
         target = tmp_path / rel
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text((ROOT / rel).read_text(encoding="utf-8"), encoding="utf-8")
+        target.write_bytes((ROOT / rel).read_bytes())
 
     old_root = sv.ROOT
     try:
@@ -74,3 +74,24 @@ def test_set_version_rewrites_a_copy(tmp_path: Path) -> None:
             assert seen == {"9.8.7"}
     finally:
         sv.ROOT = old_root
+
+
+def test_set_version_keeps_line_endings(tmp_path: Path) -> None:
+    """A CRLF file stays CRLF and an LF file stays LF, on any platform."""
+    for rel in [*sv.BUILD_PLACES, *sv.DOC_PLACES]:
+        target = tmp_path / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        data = (ROOT / rel).read_bytes().replace(b"\r\n", b"\n")
+        if rel == "README.md":
+            data = data.replace(b"\n", b"\r\n")
+        target.write_bytes(data)
+
+    old_root = sv.ROOT
+    try:
+        sv.ROOT = tmp_path
+        assert sv.main(["9.8.7"]) == 0
+    finally:
+        sv.ROOT = old_root
+    readme = (tmp_path / "README.md").read_bytes()
+    assert b"\n" in readme and readme.count(b"\n") == readme.count(b"\r\n")
+    assert b"\r\n" not in (tmp_path / "pyproject.toml").read_bytes()

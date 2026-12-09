@@ -76,7 +76,9 @@ def _rewrite(places: dict[str, list[str]], new: str) -> list[str]:
     changed = []
     for rel, patterns in places.items():
         path = ROOT / rel
-        text = path.read_text(encoding="utf-8")
+        # Bytes in, bytes out: read_text/write_text would turn LF into CRLF
+        # on Windows and rewrite every line of the file.
+        text = path.read_bytes().decode("utf-8")
         before = text
         for pattern in patterns:
             text = re.sub(
@@ -85,7 +87,7 @@ def _rewrite(places: dict[str, list[str]], new: str) -> list[str]:
                 text,
             )
         if text != before:
-            path.write_text(text, encoding="utf-8")
+            path.write_bytes(text.encode("utf-8"))
             changed.append(rel)
     return changed
 
